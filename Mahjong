@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>龍年大吉-麻將計分板</title>
+    <style>
+        :root {
+            --primary-red: #d32f2f;
+            --gold: #ffc107;
+            --white: #fffcf2;
+            --win-green: #2e7d32;
+            --lose-red: #c62828;
+        }
+
+        body {
+            font-family: "Microsoft JhengHei", sans-serif;
+            background-color: var(--primary-red);
+            color: var(--white);
+            margin: 0;
+            padding: 10px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        h2 { color: var(--gold); margin: 10px 0; text-shadow: 1px 1px 2px #000; }
+
+        .card {
+            background: var(--white);
+            color: #333;
+            border-radius: 15px;
+            padding: 15px;
+            width: 95%;
+            max-width: 500px;
+            margin-bottom: 15px;
+            box-shadow: 0 4px 10px rgba(0,0,0,0.3);
+            border: 2px solid var(--gold);
+        }
+
+        /* 設定區 */
+        .grid-settings { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+        input { width: 80%; padding: 8px; border: 1px solid #ccc; border-radius: 5px; font-size: 16px; }
+
+        /* 戰況表 */
+        .dashboard { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; text-align: center; }
+        .player-score { padding: 10px; border-radius: 10px; border: 1px solid #eee; }
+        .score-val { font-size: 24px; font-weight: bold; }
+        .plus { color: var(--win-green); }
+        .minus { color: var(--lose-red); }
+
+        /* 操作區 */
+        .btn-group { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 5px; }
+        .btn {
+            flex: 1; min-width: 70px; padding: 12px 5px;
+            border: none; border-radius: 8px; cursor: pointer;
+            background: #eee; font-weight: bold; font-size: 14px;
+        }
+        .btn.active { background: var(--gold); color: #000; box-shadow: inset 0 0 5px rgba(0,0,0,0.2); }
+        .btn-action { background: var(--primary-red); color: white; width: 100%; margin-top: 15px; font-size: 18px; }
+        .btn-undo { background: #666; color: white; margin-top: 10px; }
+
+        /* 歷史紀錄 */
+        .history { max-height: 150px; overflow-y: auto; font-size: 13px; border-top: 1px solid #ddd; margin-top: 10px; }
+        .history-item { padding: 5px 0; border-bottom: 1px dotted #ccc; display: flex; justify-content: space-between; }
+    </style>
+</head>
+<body>
+
+    <h2>🧧 恭喜發財計分板</h2>
+
+    <div class="card">
+        <div class="dashboard" id="dashboard">
+            </div>
+    </div>
+
+    <div class="card">
+        <div class="grid-settings">
+            <div>底: <input type="number" id="baseMoney" value="30"></div>
+            <div>台: <input type="number" id="pointMoney" value="10"></div>
+        </div>
+        <div style="margin-top:10px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px;">
+            <input type="text" id="p0" value="東" style="width:80%">
+            <input type="text" id="p1" value="南" style="width:80%">
+            <input type="text" id="p2" value="西" style="width:80%">
+            <input type="text" id="p3" value="北" style="width:80%">
+        </div>
+    </div>
+
+    <div class="card">
+        <strong>1. 選擇莊家與連莊</strong>
+        <div class="btn-group" id="dealerBtns"></div>
+        <div style="margin-top:5px">連莊數: <input type="number" id="streak" value="0" min="0" style="width:50px"></div>
+        
+        <hr>
+        <strong>2. 選擇贏家</strong>
+        <div class="btn-group" id="winnerBtns"></div>
+        
+        <hr>
+        <strong>3. 贏牌方式</strong>
+        <div class="btn-group">
+            <button class="btn active" onclick="setWinType('draw')" id="btnDraw">自摸</button>
+            <button class="btn" onclick="setWinType('discard')" id="btnDiscard">放槍</button>
+        </div>
+        
+        <div id="loserSection" style="display:none; margin-top:10px;">
+            <strong>4. 選擇放槍者</strong>
+            <div class="btn-group" id="loserBtns"></div>
+        </div>
+
+        <div style="margin-top:10px;">
+            <strong>台數 (不含莊家台):</strong> 
+            <input type="number" id="points" value="0" min="0" style="width:60px">
+        </div>
+
+        <button class="btn btn-action" onclick="submitRecord()">確認結算</button>
+        <button class="btn btn-undo" onclick="undo()">↩ 回上一步 (刪除最後一筆)</button>
+    </div>
+
+    <div class="card">
+        <strong>📜 最近紀錄</strong>
+        <div class="history" id="history"></div>
+    </div>
+
+<script>
+    let scores = [0, 0, 0, 0];
+    let history = [];
+    let state = { dealer: 0, winner: 0, loser: -1, type: 'draw' };
+
+    const pNames = () => [
+        document.getElementById('p0').value,
+        document.getElementById('p1').value,
+        document.getElementById('p2').value,
+        document.getElementById('p3').value
+    ];
+
+    function init() {
+        renderBtns();
+        updateDashboard();
+    }
+
+    function renderBtns() {
+        const names = pNames();
+        let dealerHtml = '', winnerHtml = '', loserHtml = '';
+        names.forEach((name, i) => {
+            dealerHtml += `<button class="btn ${state.dealer==i?'active':''}" onclick="state.dealer=${i};renderBtns()">${name}</button>`;
+            winnerHtml += `<button class="btn ${state.winner==i?'active':''}" onclick="state.winner=${i};renderBtns()">${name}</button>`;
+            loserHtml += `<button class="btn ${state.loser==i?'active':''}" onclick="state.loser=${i};renderBtns()">${name}</button>`;
+        });
+        document.getElementById('dealerBtns').innerHTML = dealerHtml;
+        document.getElementById('winnerBtns').innerHTML = winnerHtml;
+        document.getElementById('loserBtns').innerHTML = loserHtml;
+    }
+
+    function setWinType(type) {
+        state.type = type;
+        document.getElementById('btnDraw').classList.toggle('active', type === 'draw');
+        document.getElementById('btnDiscard').classList.toggle('active', type === 'discard');
+        document.getElementById('loserSection').style.display = (type === 'discard') ? 'block' : 'none';
+    }
+
+    function updateDashboard() {
+        const names = pNames();
+        let html = '';
+        scores.forEach((s, i) => {
+            const colorClass = s >= 0 ? 'plus' : 'minus';
+            html += `<div class="player-score">
+                        <div>${names[i]}</div>
+                        <div class="score-val ${colorClass}">${s > 0 ? '+'+s : s}</div>
+                     </div>`;
+        });
+        document.getElementById('dashboard').innerHTML = html;
+    }
+
+    function submitRecord() {
+        const base = parseInt(document.getElementById('baseMoney').value);
+        const perPoint = parseInt(document.getElementById('pointMoney').value);
+        const streak = parseInt(document.getElementById('streak').value);
+        let pts = parseInt(document.getElementById('points').value);
+        const names = pNames();
+        
+        let currentChange = [0, 0, 0, 0];
+        let logMsg = "";
+
+        // 計算規則：莊家加成 (莊家多輸/多贏 1+2n 台)
+        const dealerExtra = 1 + (2 * streak);
+
+        if (state.type === 'draw') {
+            // 自摸：其他三家都要給贏家
+            let totalWin = 0;
+            for (let i = 0; i < 4; i++) {
+                if (i === state.winner) continue;
+                
+                let actualPts = pts;
+                // 如果贏家是莊家 或 輸家是莊家，加莊家台
+                if (state.winner === state.dealer || i === state.dealer) {
+                    actualPts += dealerExtra;
+                }
+                
+                let cost = base + (actualPts * perPoint);
+                currentChange[i] -= cost;
+                totalWin += cost;
+            }
+            currentChange[state.winner] = totalWin;
+            logMsg = `${names[state.winner]} 自摸 ${pts}台 (莊家:${names[state.dealer]} 連${streak})`;
+        } else {
+            // 放槍：僅放槍者給贏家
+            if (state.loser === -1 || state.loser === state.winner) {
+                alert("請正確選擇放槍者！"); return;
+            }
+            let actualPts = pts;
+            if (state.winner === state.dealer || state.loser === state.dealer) {
+                actualPts += dealerExtra;
+            }
+            let cost = base + (actualPts * perPoint);
+            currentChange[state.winner] = cost;
+            currentChange[state.loser] = -cost;
+            logMsg = `${names[state.winner]} 榮胡 ${names[state.loser]} ${pts}台 (莊家:${names[state.dealer]} 連${streak})`;
+        }
+
+        // 更新分數與紀錄
+        scores = scores.map((s, i) => s + currentChange[i]);
+        history.push({ change: currentChange, msg: logMsg });
+        
+        updateDashboard();
+        updateHistory();
+    }
+
+    function updateHistory() {
+        let html = "";
+        [...history].reverse().forEach(item => {
+            html += `<div class="history-item"><span>${item.msg}</span></div>`;
+        });
+        document.getElementById('history').innerHTML = html;
+    }
+
+    function undo() {
+        if (history.length === 0) return;
+        const last = history.pop();
+        scores = scores.map((s, i) => s - last.change[i]);
+        updateDashboard();
+        updateHistory();
+    }
+
+    init();
+</script>
+</body>
+</html>
